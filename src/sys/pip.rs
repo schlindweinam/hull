@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_InvokePatternId};
+use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_OEM_6, VK_SHIFT, VkKeyScanW};
 use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible};
 use windows::core::{BOOL, BSTR, w};
@@ -128,6 +128,43 @@ pub fn report() {
         let found = button(&ua, h);
         let pressable = found.as_ref().is_some_and(|b| unsafe { b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }.is_ok());
         println!("  browser window {i}: picture-in-picture button in the address bar: {}, can be pressed: {pressable}", found.is_some());
+    }
+}
+
+/// For `hull probe mini`: each step of starting the small video from behind, and whether the browser came to the front at
+/// it. Hull raises no window and types nothing here. No titles are printed, only what Zen calls its own buttons.
+pub fn trace() {
+    let Some((source, title)) = super::media::source() else { return println!("nothing plays") };
+    println!("played by: {source}; a browser window of it is known: {}", can(&source));
+    println!("a browser window shows the title already: {}", tasks::list().iter().any(|t| browsers().any(|h| h == t.hwnd) && media_go::names_it(&t.title, &title)));
+    let Some(ua) = media_go::automation() else { return println!("UI Automation does not answer") };
+    let in_front = |h: HWND| util::window_pid(unsafe { GetForegroundWindow() }) == util::window_pid(h);
+    let before = browsers().any(|h| in_front(h));
+    let Some(hwnd) = media_go::window(&source, &title) else { return println!("no window was found") };
+    std::thread::sleep(Duration::from_millis(500));
+    println!("browser in front: {before} at the start, {} once the tab was chosen", in_front(hwnd));
+    let Some(found) = button(&ua, hwnd) else {
+        println!("no picture-in-picture button was found; the buttons of the address bar that Hull can see:");
+        for b in media_go::all_of(&ua, hwnd, UIA_ButtonControlTypeId, &[UIA_AutomationIdPropertyId]) {
+            let id = unsafe { b.CachedAutomationId() }.map(|i| String::from_utf16_lossy(&i)).unwrap_or_default();
+            if id.contains("urlbar") || id.contains("picture") || id.contains("page-action") {
+                println!("  {id}");
+            }
+        }
+        return;
+    };
+    // The two ways a screen reader has of pressing a button, one after the other until a window comes or goes.
+    let had = windows_of(hwnd);
+    let invoke = || unsafe { found.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|p| p.Invoke()) };
+    let default = || unsafe { found.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId).and_then(|p| p.DoDefaultAction()) };
+    let ways: [(&str, &dyn Fn() -> windows::core::Result<()>); 2] = [("Invoke", &invoke), ("the default action", &default)];
+    for (name, press) in ways {
+        let said = press();
+        let came = changed(hwnd, &had);
+        println!("pressed by {name}: {}; a window came or went: {came}; browser in front: {}", said.map_or_else(|e| e.code().to_string(), |()| "accepted".into()), in_front(hwnd));
+        if came {
+            return;
+        }
     }
 }
 

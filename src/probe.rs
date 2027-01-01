@@ -1,5 +1,6 @@
 //! `hull probe <part>`: each system part on its own, printed as plain text. Every probe is read-only, except `tray`, which
-//! runs the tray host for a few seconds beside Explorer (relaying everything to it) and then stops it.
+//! runs the tray host for a few seconds beside Explorer (relaying everything to it) and then stops it, and `mini`, which
+//! presses the browser's picture-in-picture button.
 
 use crate::sys::{self, mode::Mode};
 use crate::util;
@@ -28,6 +29,8 @@ pub fn run(part: &str, args: &[String]) {
                 sys::pip::report();
             }
         }
+        // Not read-only: it presses the browser's picture-in-picture button, to see what comes of it.
+        "mini" => sys::pip::trace(),
         "skipad" => {
             // The browser may only start describing its page when first asked.
             let c = crate::ui::config::read_file();
@@ -59,7 +62,7 @@ pub fn run(part: &str, args: &[String]) {
             apps(&["10".to_string()]);
         }
         _ => {
-            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify media skipad startup sign-in taskbars tray desktop update limits pins all");
+            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify media mini skipad startup sign-in taskbars tray desktop update limits pins all");
         }
     })
 }
