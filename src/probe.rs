@@ -5,6 +5,8 @@ use crate::sys::{self, mode::Mode};
 use crate::util;
 
 pub fn run(part: &str, args: &[String]) {
+    // Hull has no console of its own: without the terminal's, nothing a probe prints is seen.
+    crate::cli::attach_console();
     util::with_mta(|| match part {
         "mode" => mode(),
         "tasks" => tasks(),

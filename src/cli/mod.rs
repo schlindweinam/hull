@@ -686,7 +686,7 @@ fn path_cmd(cx: &Cx, a: &[&str]) -> Res {
 }
 
 /// Hull is a windowed program: it has no console of its own. Started from one, it uses that one.
-fn attach_console() {
+pub(crate) fn attach_console() {
     use windows::Win32::Storage::FileSystem::*;
     use windows::Win32::System::Console::*;
     use windows::core::w;
