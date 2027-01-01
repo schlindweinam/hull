@@ -5,6 +5,8 @@ use crate::sys::{self, mode::Mode};
 use crate::util;
 
 pub fn run(part: &str, args: &[String]) {
+    // Hull has no console of its own: without the terminal's, nothing a probe prints is seen.
+    crate::cli::attach_console();
     util::with_mta(|| match part {
         "mode" => mode(),
         "tasks" => tasks(),
@@ -27,6 +29,9 @@ pub fn run(part: &str, args: &[String]) {
         }
         "skipad" => {
             // The browser may only start describing its page when first asked.
+            let c = crate::ui::config::read_file();
+            println!("switched on in Settings: {}, playing on the bar or dock: {}", c.skip_ad, c.zone_of("media").is_some());
+            println!("something plays: {}", sys::media::now().is_some_and(|n| n.playing));
             sys::skip_ad::report();
             std::thread::sleep(std::time::Duration::from_secs(2));
             sys::skip_ad::report();
