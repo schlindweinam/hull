@@ -1,8 +1,9 @@
 //! A small video that stays on top: Firefox and the browsers built on it (Zen) have their own picture-in-picture, which
 //! Hull starts for the tab that plays. Call from an MTA worker: it waits on the browser.
 //!
-//! Zen's own button in the address bar is pressed, as a screen reader would; where that does nothing, its shortcut
-//! (Ctrl+Shift+]) is typed into it. Either one a second time closes the video again.
+//! Zen's own button in the address bar is pressed, as a screen reader would, with the browser left where it is. Where that
+//! does nothing, the browser is brought up for its shortcut (Ctrl+Shift+]), which only the window with the keyboard takes.
+//! Either one a second time closes the video again.
 
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, GetFor
 use windows::core::{BOOL, BSTR, w};
 
 use super::{media_go, tasks};
+use crate::util;
 
 /// The address bar's button, as Firefox names it.
 const BUTTON: &str = "picture-in-picture-button";
@@ -53,7 +55,8 @@ fn windows_of(hwnd: HWND) -> Vec<isize> {
 
 /// Waits a moment for a small video to come, or to go.
 fn changed(hwnd: HWND, had: &[isize]) -> bool {
-    (0..15).any(|_| {
+    // A browser that is out of sight can be slow, and a second try would close what the first one opened.
+    (0..25).any(|_| {
         std::thread::sleep(Duration::from_millis(100));
         windows_of(hwnd) != had
     })
@@ -86,7 +89,7 @@ fn shortcut() {
     }
 }
 
-/// Starts the small video of the tab that plays, and gives back the window that was in front.
+/// Starts the small video of the tab that plays, out of sight where it can.
 pub fn start() {
     let Some((source, title)) = super::media::source() else { return };
     if !can(&source) {
@@ -94,18 +97,23 @@ pub fn start() {
     }
     let before = unsafe { GetForegroundWindow() };
     let Some(hwnd) = media_go::window(&source, &title) else { return };
-    tasks::activate(hwnd);
-    // The tab that was chosen is on the screen a moment later.
+    // The tab that was chosen shows its button a moment later.
     std::thread::sleep(Duration::from_millis(300));
     let had = windows_of(hwnd);
     let mut done = press_button(hwnd) && changed(hwnd, &had);
-    // Keys go nowhere but to the browser.
-    if !done && unsafe { GetForegroundWindow() } == hwnd {
-        shortcut();
-        done = changed(hwnd, &had);
+    if !done {
+        tasks::activate(hwnd);
+        std::thread::sleep(Duration::from_millis(300));
+        // Keys go nowhere but to the browser.
+        if unsafe { GetForegroundWindow() } == hwnd {
+            shortcut();
+            done = changed(hwnd, &had);
+        }
     }
-    // Where nothing came of it, the browser stays in front: it is where to try by hand.
-    if done && before != hwnd && tasks::list().iter().any(|t| t.hwnd == before) {
+    // Where the browser or its video took the front, the window that had it gets it back. Where nothing came of it, the
+    // browser stays up: it is where to try by hand.
+    let front = unsafe { GetForegroundWindow() };
+    if done && front != before && util::window_pid(front) == util::window_pid(hwnd) && tasks::list().iter().any(|t| t.hwnd == before) {
         std::thread::sleep(Duration::from_millis(200));
         tasks::activate(before);
     }
@@ -117,7 +125,9 @@ pub fn report() {
     println!("a small video can be started: {}", can(&source));
     let Some(ua) = media_go::automation() else { return };
     for (i, h) in browsers().enumerate() {
-        println!("  browser window {i}: picture-in-picture button in the address bar: {}", button(&ua, h).is_some());
+        let found = button(&ua, h);
+        let pressable = found.as_ref().is_some_and(|b| unsafe { b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }.is_ok());
+        println!("  browser window {i}: picture-in-picture button in the address bar: {}, can be pressed: {pressable}", found.is_some());
     }
 }
 
