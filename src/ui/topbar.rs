@@ -830,9 +830,10 @@ fn media_hits(slot: R, size: Size, vertical: bool, ad: Option<f32>) -> Vec<(R, H
     if size == Size::Large {
         hits.extend([false, true].into_iter().enumerate().map(|(i, next)| (R::new(body.right() - 56.0 + i as f32 * 26.0, body.y, 26.0, body.h), Hit::Skip(next))));
     }
-    // The picture of play or pause, then the name.
+    // The picture of play or pause, then the name, which ends where the arrows begin: each part lights on its own.
+    let arrows = if size == Size::Large { 56.0 } else { 0.0 };
     hits.push((R::new(body.x, body.y, MEDIA_PLAY, body.h), Hit::Media));
-    hits.push((R::new(body.x + MEDIA_PLAY, body.y, body.w - MEDIA_PLAY, body.h), Hit::MediaGo));
+    hits.push((R::new(body.x + MEDIA_PLAY, body.y, body.w - MEDIA_PLAY - arrows, body.h), Hit::MediaGo));
     hits
 }
 
@@ -1129,8 +1130,8 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
             Some(m) if !m.title.is_empty() && v => cx.one(),
             Some(m) if !m.title.is_empty() => ad_width(cx).unwrap_or(0.0) + match cx.size("media") {
                 Size::Small => cx.one(),
-                Size::Large => 30.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 12.0 + 52.0,
-                _ => 30.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
+                Size::Large => 34.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 12.0 + 52.0,
+                _ => 34.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
             },
             _ => 0.0,
         },
@@ -1272,26 +1273,37 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let size = if v { Size::Small } else { cx.size("media") };
             let ad = ad_width(cx);
             let parts = media_hits(slot, size, v, ad);
-            let (hv, pr) = (parts.iter().any(|p| cx.hover == Some(p.1)), parts.iter().any(|p| cx.pressed == Some(p.1)));
-            button(c, cx, slot, hv, pr, false, |c| {
+            // With one thing to press the whole item lights, as the others do; with more, only the part under the pointer.
+            let one = (parts.len() == 1).then(|| parts[0].1);
+            button(c, cx, slot, one.is_some() && cx.hover == one, one.is_some() && cx.pressed == one, false, |c| {
+                for (r, h) in parts.iter().filter(|p| one.is_none() && p.1 != Hit::AdSkip) {
+                    let g = R::new(r.x + 1.0, r.y + 4.0, r.w - 2.0, r.h - 8.0);
+                    let rad = if cx.on_dock { cx.dock_round().min(g.h / 2.0) } else { (g.h.min(g.w) / 2.0).min(13.0) };
+                    if cx.pressed == Some(*h) {
+                        c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill_sel().alpha(1.5));
+                    } else if cx.hover == Some(*h) {
+                        c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill_hover().alpha(1.4));
+                    }
+                }
+                let lit = |h: Hit| if one.is_none() && cx.hover == Some(h) { theme::text() } else { theme::text_2() };
                 if v && ad.is_some() {
                     return c.icon(icon::NEXT, slot.cx(), slot.cy(), 13.0, theme::accent(), 1.8);
                 }
                 // What is left of the item beside the Skip button.
                 let body = R::new(slot.x, slot.y, slot.w - ad.unwrap_or(0.0), slot.h);
                 let ix = if size == Size::Small { body.cx() } else { body.x + 15.0 };
-                c.icon(if m.playing { icon::PAUSE } else { icon::PLAY }, ix, body.cy(), 13.0, theme::text_2(), 1.8);
+                c.icon(if m.playing { icon::PAUSE } else { icon::PLAY }, ix, body.cy(), 13.0, lit(Hit::Media), 1.8);
                 match size {
                     Size::Small => {}
                     Size::Large => {
-                        c.text(&media_word(m), body.x + 30.0, body.y, body.w - 38.0 - 52.0, body.h, &media_text());
+                        c.text(&media_word(m), body.x + 34.0, body.y, body.w - 42.0 - 52.0, body.h, &media_text().color(lit(Hit::MediaGo)));
                         for (r, h) in &parts {
                             let Hit::Skip(next) = *h else { continue };
                             let hot = cx.hover == Some(*h);
                             c.icon(if next { icon::NEXT } else { icon::PREV }, r.cx(), r.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 1.8);
                         }
                     }
-                    _ => c.text(&m.title, body.x + 30.0, body.y, body.w - 38.0, body.h, &media_text()),
+                    _ => c.text(&m.title, body.x + 34.0, body.y, body.w - 42.0, body.h, &media_text().color(lit(Hit::MediaGo))),
                 }
                 if let Some(w) = ad {
                     let r = R::new(body.right() + 2.0, slot.y + 5.0, w - 7.0, slot.h - 10.0);
@@ -2921,6 +2933,21 @@ mod tests {
         // At a side there is room for one thing: while an ad can be skipped, it is that.
         assert_eq!(at(Size::Small, true, Some(60.0), 110.0), Some(Hit::AdSkip));
         assert_eq!(at(Size::Small, true, None, 110.0), Some(Hit::Media));
+    }
+
+    #[test]
+    fn each_part_of_what_plays_lights_on_its_own() {
+        let slot = R::new(100.0, 0.0, 200.0, 30.0);
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            for ad in [None, Some(60.0)] {
+                let parts = media_hits(slot, size, false, ad);
+                for (i, (a, x)) in parts.iter().enumerate() {
+                    for (b, y) in &parts[i + 1..] {
+                        assert!(a.right() <= b.x || b.right() <= a.x, "{size:?} {ad:?}: {x:?} lies under {y:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

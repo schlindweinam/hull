@@ -295,7 +295,7 @@ in iCal format"; Outlook and iCloud have the same). Repeating events and time zo
 ## What is playing
 
 The item of what plays, on the bar or the dock, has two places to press: its picture plays and pauses, and its name goes to
-where it plays. Hull brings up the window of the app Windows names for it, and in a browser chooses the tab with that title. In
+where it plays, and each lights on its own under the pointer. Hull brings up the window of the app Windows names for it, and in a browser chooses the tab with that title. In
 the small size, and at a side of the screen, there is no name, so the whole item plays and pauses. A window on another virtual
 desktop is not found, nor is a program that hides in the tray (a Store app is opened again, which brings it up).
 
@@ -304,7 +304,7 @@ a button that presses YouTube's own; nothing is blocked or skipped before YouTub
 while something plays it reads the YouTube page every other second, as a screen reader would. That can make the browser a little
 slower. Only the tab in front of a browser window can be read: with another tab in front there is no button. Where YouTube does
 not take the press, Hull brings its window up so you can press it there. `hull probe skipad`, run while an ad shows, says what
-was found (class names of the player's buttons, no titles).
+was found (class names of the player's buttons and the words of short buttons that say skip, no titles).
 
 ## The island
 

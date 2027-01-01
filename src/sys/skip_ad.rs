@@ -3,7 +3,7 @@
 //! browser window can be read. Call from an MTA worker: it waits on the browser.
 
 use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId};
+use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_NamePropertyId};
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 use windows::core::BOOL;
 
@@ -80,18 +80,34 @@ pub fn press() {
     }
 }
 
-/// For `hull probe skipad`: what the browsers tell. Only class names of the player's buttons are printed, no titles or words.
+/// For `hull probe skipad`: what the browsers tell. No titles: the player's class names, and the words of short buttons that
+/// say skip.
 pub fn report() {
     let windows = browsers();
     println!("browser windows with YouTube in front: {}", windows.len());
     let Some(ua) = media_go::automation() else { return println!("Windows' automation is not available") };
     for (i, w) in windows.into_iter().enumerate() {
-        let all = buttons(&ua, w);
-        println!("window {i}: {} buttons, a skip button: {}", all.len(), skip_button(&ua, w).is_some());
-        for class in all.iter().map(class_of).filter(|c| c.contains("ytp-") && (c.contains("ad-") || c.contains("skip"))) {
-            println!("  {class}");
+        let parts = pages(w);
+        let page = if parts == [w] { "the window itself" } else { "the page's own window" };
+        let all: Vec<IUIAutomationElement> = parts.iter().flat_map(|p| media_go::all_of(&ua, *p, UIA_ButtonControlTypeId, &[UIA_ClassNamePropertyId, UIA_IsEnabledPropertyId, UIA_NamePropertyId, UIA_AutomationIdPropertyId])).collect();
+        let with_class = all.iter().filter(|b| !class_of(b).is_empty()).count();
+        println!("window {i}: read from {page}: {} buttons, {with_class} with a class name, a skip button: {}", all.len(), skip_button(&ua, w).is_some());
+        for b in &all {
+            let (class, name) = (class_of(b), unsafe { b.CachedName() }.map(|n| String::from_utf16_lossy(&n)).unwrap_or_default());
+            let players = class.contains("ytp-") && (class.contains("ad-") || class.contains("skip"));
+            if players || may_print(&name) {
+                let id = unsafe { b.CachedAutomationId() }.map(|n| String::from_utf16_lossy(&n)).unwrap_or_default();
+                let enabled = unsafe { b.CachedIsEnabled() }.is_ok_and(|v| v.as_bool());
+                let words = if may_print(&name) { name.as_str() } else { "" };
+                println!("  class \"{class}\", id \"{id}\", words \"{words}\", enabled {enabled}");
+            }
         }
     }
+}
+
+/// Whether the probe may print a button's words: only a few of them that say skip, never what could be a video's title.
+fn may_print(name: &str) -> bool {
+    name.chars().count() <= 24 && name.to_lowercase().contains("skip")
 }
 
 #[cfg(test)]
@@ -107,6 +123,14 @@ mod tests {
         assert!(!is_skip_class("ytp-skip-intro-button"));
         assert!(!is_skip_class("skip-navigation"));
         assert!(!is_skip_class(""));
+    }
+
+    #[test]
+    fn the_probe_prints_no_titles() {
+        assert!(may_print("Skip"));
+        assert!(may_print("Skip Ads"));
+        assert!(!may_print("Evening song"));
+        assert!(!may_print("How to skip a stone across a very wide river"));
     }
 
     #[test]
