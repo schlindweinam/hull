@@ -231,6 +231,8 @@ pub enum Mail {
     Toasts(Vec<sys::notify::Toast>),
     Access(sys::notify::Access),
     Media(Option<sys::media::Now>),
+    SkipOffered(u32, bool),
+    SkipPressed(bool),
     MediaArt(String, Option<std::sync::Arc<sys::image::Image>>),
     Power(Option<sys::power::Mode>),
     StartImage(String, Option<std::sync::Arc<sys::image::Image>>),

@@ -102,6 +102,9 @@ sizes = ["cpu:l", "bell:s"]  # items in another size than they come in (s, m, l)
 [island]
 shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media"
 
+[media]
+skip_ad = false          # a Skip ad button while YouTube offers one (experimental: see "What is playing")
+
 [search]
 position = "center"      # where it opens: center (the middle of the screen) | icon (at the icon that opens it)
 everywhere = true        # files on every disk Windows keeps an index of
@@ -295,6 +298,13 @@ The item of what plays, on the bar or the dock, is two buttons: one with the pic
 which goes to where it plays. Hull brings up the window of the app Windows names for it, and in a browser chooses the tab with
 that title. In the small size, and at a side of the screen, there is no name, so the whole item plays and pauses. A window on
 another virtual desktop is not found, nor is a program that hides in the tray (a Store app is opened again, which brings it up).
+
+**Skip ad** (experimental, off until you switch it on in Settings > Your day). While YouTube offers to skip an ad, the item has
+a button that presses YouTube's own; nothing is blocked or skipped before YouTube allows it. Nothing tells Hull when that is, so
+while something plays it reads the YouTube page every other second, as a screen reader would. That can make the browser a little
+slower. Only the tab in front of a browser window can be read: with another tab in front there is no button. Where YouTube does
+not take the press, Hull brings its window up so you can press it there. `hull probe skipad`, run while an ad shows, says what
+was found (class names of the player's buttons and the words of short buttons that say skip, no titles).
 
 ## The island
 

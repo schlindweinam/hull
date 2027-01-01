@@ -254,6 +254,8 @@ pub struct Quick {
     pub hwnd: HWND,
     pub snapshot: Option<Snapshot>,
     pub media: Option<Now>,
+    /// Whether YouTube in a browser offers to skip an ad (see `sys::skip_ad`).
+    pub skip: sys::skip_ad::Watch,
     /// The title that shows, and since when.
     title: Option<(String, f64)>,
     /// The thumbnail of what is playing, and the title it belongs to.
@@ -348,6 +350,7 @@ impl Quick {
             title: None,
             art: None,
             art_asked: String::new(),
+            skip: Default::default(),
             power: None,
             power_x: Tween::new(1.0),
             pres: Presence::new(),
@@ -710,6 +713,9 @@ pub fn on_media(m: Option<Now>) {
         };
         // How far it has got shows in the panel alone.
         if q.media != m && !matches!(q.drag, Some(Act::Seek)) {
+            if m.is_none() {
+                q.skip.clear();
+            }
             q.media = m;
             gdi::invalidate(q.hwnd);
         }
@@ -776,6 +782,9 @@ pub fn follow_media(second: u32) {
     if super::shots::active() || !(used(&c, "media") || c.island_shows("media")) {
         return;
     }
+    if c.skip_ad && c.zone_of("media").is_some() && second.is_multiple_of(2) {
+        look_for_skip();
+    }
     match FOLLOWS.load(Ordering::Relaxed) {
         0 => {
             FOLLOWS.store(1, Ordering::Relaxed);
@@ -788,6 +797,37 @@ pub fn follow_media(second: u32) {
         }
         2 if second % 2 == 0 && (c.zone_of("media").is_some() || c.island_shows("media")) => refresh_media(),
         _ => {}
+    }
+}
+
+/// Asks the browser whether YouTube offers to skip an ad: nothing tells of that, so it is asked every other second, only
+/// while something plays.
+fn look_for_skip() {
+    let round = with_app(|a| a.quick.media.as_ref().is_some_and(|m| m.playing).then(|| a.quick.skip.look()).flatten()).flatten();
+    let Some(round) = round else { return };
+    spawn("hull-skip-ad", move || post_mail(Mail::SkipOffered(round, sys::skip_ad::offered())));
+}
+
+/// A press of the bar's Skip button: it leaves at once, and comes back only if YouTube did not take the press.
+pub fn press_skip() {
+    skip_changed(|w| w.press());
+    spawn("hull-skip-ad-press", || post_mail(Mail::SkipPressed(sys::skip_ad::press())));
+}
+
+/// Tells the watch something, and draws the bar and the dock again when that changes what they show.
+pub fn skip_changed(tell: impl FnOnce(&mut sys::skip_ad::Watch)) {
+    let changed = with_app(|a| {
+        let before = a.quick.skip.shown();
+        tell(&mut a.quick.skip);
+        let changed = before != a.quick.skip.shown();
+        if changed {
+            gdi::invalidate(a.topbar.hwnd);
+            gdi::invalidate(a.taskbar.hwnd);
+        }
+        changed
+    });
+    if changed == Some(true) {
+        super::island::refit();
     }
 }
 

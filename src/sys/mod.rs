@@ -34,6 +34,7 @@ pub mod plans;
 pub mod power;
 pub mod rollback;
 pub mod shell_hide;
+pub mod skip_ad;
 pub mod eject;
 pub mod ocr;
 pub mod sign_in;

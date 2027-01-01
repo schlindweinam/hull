@@ -268,6 +268,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "wallpaper_colours" => c.wallpaper_colours,
         "search_everywhere" => c.search_everywhere,
         "reverse_levels" => c.reverse_levels,
+        "skip_ad" => c.skip_ad,
         k => k.strip_prefix("island_").is_some_and(|i| c.island_shows(i)),
     }
 }
@@ -302,6 +303,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "wallpaper_colours" => &mut c.wallpaper_colours,
         "search_everywhere" => &mut c.search_everywhere,
         "reverse_levels" => &mut c.reverse_levels,
+        "skip_ad" => &mut c.skip_ad,
         k => {
             let Some(id) = k.strip_prefix("island_") else { return };
             // Always in the same order: a switch turned twice changes nothing.
@@ -767,6 +769,8 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             v.push(Row::Note("Type “timer 10 min” or “+ call Ana tomorrow 15:00” in the search to start one or add something."));
             v.push(set(Kind::Place, "timer", "Show the timer on", "The island shows one that runs by itself.", "timer countdown alarm item add button place"));
             v.push(set(Kind::Place, "todo", "Show the to-do list on", "How much is left to do; a click opens the list.", "to-do todo tasks reminders item add button place"));
+            v.push(Row::Head("What is playing"));
+            v.push(toggle("skip_ad", "Skip button for YouTube ads (experimental)", "While YouTube offers to skip an ad, what is playing on the bar has a Skip ad button that presses YouTube's own. For this Hull reads the YouTube page in your browser, as a screen reader does, which can make the browser a little slower. It works while YouTube is the tab in front of a browser window.", "youtube ad advert skip media video browser playing"));
             v
         }
         P_LIMITS => {
@@ -953,9 +957,9 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 83] = [
+    const SETTINGS: [&str; 84] = [
         "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
-        "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
+        "skip_ad", "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];

@@ -25,6 +25,15 @@ pub fn run(part: &str, args: &[String]) {
                 sys::media_go::report();
             }
         }
+        "skipad" => {
+            // The browser may only start describing its page when first asked.
+            let c = crate::ui::config::read_file();
+            println!("switched on in Settings: {}, playing on the bar or dock: {}", c.skip_ad, c.zone_of("media").is_some());
+            println!("something plays: {}", sys::media::now().is_some_and(|n| n.playing));
+            sys::skip_ad::report();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            sys::skip_ad::report();
+        }
         "startup" => startup(),
         "desktop" => desktop(),
         "sign-in" => println!("{}", sys::sign_in::said()),
@@ -47,7 +56,7 @@ pub fn run(part: &str, args: &[String]) {
             apps(&["10".to_string()]);
         }
         _ => {
-            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify startup sign-in taskbars tray desktop update limits pins all");
+            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify media skipad startup sign-in taskbars tray desktop update limits pins all");
         }
     })
 }
