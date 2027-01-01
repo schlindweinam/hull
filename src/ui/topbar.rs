@@ -130,6 +130,10 @@ pub enum Hit {
     Ctl(&'static str),
     /// The track before or after, beside what is playing.
     Skip(bool),
+    /// The name of what is playing: to where it plays.
+    MediaGo,
+    /// YouTube's Skip button, while it offers one (see `sys::skip_ad`).
+    AdSkip,
     /// The slider of a large volume or brightness item.
     Slide(&'static str),
     /// Something the island shows beside the clock (see `config::ISLAND_SHOWS`).
@@ -165,7 +169,7 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
         Hit::Shelf => "shelf",
         Hit::App => "app",
         Hit::Ctl(id) | Hit::Slide(id) | Hit::Extra(id) => id,
-        Hit::Skip(_) => "media",
+        Hit::Skip(_) | Hit::MediaGo | Hit::AdSkip => "media",
         Hit::Live(_) => "island",
         Hit::Tray(_) => return None,
     })
@@ -664,6 +668,8 @@ pub struct Ctx {
     vol: Option<sys::audio::Volume>,
     status: Option<super::quick::Snapshot>,
     media: Option<sys::media::Now>,
+    /// YouTube offers to skip an ad.
+    ad: bool,
     launcher_open: bool,
     clock: String,
     /// How far items give way because there is no room for them (0 to 2).
@@ -805,6 +811,36 @@ fn battery_length(percent: Option<u8>, size: Size, vertical: bool, one: f32) -> 
 
 fn bat_text() -> Text {
     Text::new(12.0, theme::text_2()).w(500).num()
+}
+
+/// Where a press on the item of what plays lands, the first that fits. `ad` is the width of the Skip button, while there is one.
+fn media_hits(slot: R, size: Size, vertical: bool, ad: Option<f32>) -> Vec<(R, Hit)> {
+    if vertical {
+        return vec![(slot, if ad.is_some() { Hit::AdSkip } else { Hit::Media })];
+    }
+    let body = R::new(slot.x, slot.y, slot.w - ad.unwrap_or(0.0), slot.h);
+    let mut hits = Vec::new();
+    if let Some(w) = ad {
+        hits.push((R::new(body.right(), slot.y, w, slot.h), Hit::AdSkip));
+    }
+    if size == Size::Small {
+        hits.push((body, Hit::Media));
+        return hits;
+    }
+    if size == Size::Large {
+        hits.extend([false, true].into_iter().enumerate().map(|(i, next)| (R::new(body.right() - 56.0 + i as f32 * 26.0, body.y, 26.0, body.h), Hit::Skip(next))));
+    }
+    // The picture of play or pause, then the name.
+    hits.push((R::new(body.x, body.y, MEDIA_PLAY, body.h), Hit::Media));
+    hits.push((R::new(body.x + MEDIA_PLAY, body.y, body.w - MEDIA_PLAY, body.h), Hit::MediaGo));
+    hits
+}
+
+const MEDIA_PLAY: f32 = 28.0;
+
+/// How much room the Skip button takes on the item of what plays, while YouTube offers one.
+fn ad_width(cx: &Ctx) -> Option<f32> {
+    cx.ad.then(|| draw::measure("Skip ad", &media_text()) + 24.0)
 }
 
 fn media_text() -> Text {
@@ -1091,7 +1127,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "search" => worded("search"),
         "media" => match &cx.media {
             Some(m) if !m.title.is_empty() && v => cx.one(),
-            Some(m) if !m.title.is_empty() => match cx.size("media") {
+            Some(m) if !m.title.is_empty() => ad_width(cx).unwrap_or(0.0) + match cx.size("media") {
                 Size::Small => cx.one(),
                 Size::Large => 30.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 12.0 + 52.0,
                 _ => 30.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
@@ -1233,27 +1269,38 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
         }
         "media" => {
             let Some(m) = &cx.media else { return };
-            let (hv, pr) = is(Hit::Media);
+            let size = if v { Size::Small } else { cx.size("media") };
+            let ad = ad_width(cx);
+            let parts = media_hits(slot, size, v, ad);
+            let (hv, pr) = (parts.iter().any(|p| cx.hover == Some(p.1)), parts.iter().any(|p| cx.pressed == Some(p.1)));
             button(c, cx, slot, hv, pr, false, |c| {
-                let size = if v { Size::Small } else { cx.size("media") };
-                let ix = if size == Size::Small { slot.cx() } else { slot.x + 15.0 };
-                c.icon(if m.playing { icon::PAUSE } else { icon::PLAY }, ix, slot.cy(), 13.0, theme::text_2(), 1.8);
+                if v && ad.is_some() {
+                    return c.icon(icon::NEXT, slot.cx(), slot.cy(), 13.0, theme::accent(), 1.8);
+                }
+                // What is left of the item beside the Skip button.
+                let body = R::new(slot.x, slot.y, slot.w - ad.unwrap_or(0.0), slot.h);
+                let ix = if size == Size::Small { body.cx() } else { body.x + 15.0 };
+                c.icon(if m.playing { icon::PAUSE } else { icon::PLAY }, ix, body.cy(), 13.0, theme::text_2(), 1.8);
                 match size {
                     Size::Small => {}
                     Size::Large => {
-                        c.text(&media_word(m), slot.x + 30.0, slot.y, slot.w - 38.0 - 52.0, slot.h, &media_text());
-                        for (i, (next, ic)) in [(false, icon::PREV), (true, icon::NEXT)].into_iter().enumerate() {
-                            let b = R::new(slot.right() - 56.0 + i as f32 * 26.0, slot.y, 26.0, slot.h);
-                            let hot = cx.hover == Some(Hit::Skip(next));
-                            c.icon(ic, b.cx(), b.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 1.8);
-                            // Before the whole of it: the first that fits is the one pressed.
-                            hits.push((b, Hit::Skip(next)));
+                        c.text(&media_word(m), body.x + 30.0, body.y, body.w - 38.0 - 52.0, body.h, &media_text());
+                        for (r, h) in &parts {
+                            let Hit::Skip(next) = *h else { continue };
+                            let hot = cx.hover == Some(*h);
+                            c.icon(if next { icon::NEXT } else { icon::PREV }, r.cx(), r.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 1.8);
                         }
                     }
-                    _ => c.text(&m.title, slot.x + 30.0, slot.y, slot.w - 38.0, slot.h, &media_text()),
+                    _ => c.text(&m.title, body.x + 30.0, body.y, body.w - 38.0, body.h, &media_text()),
+                }
+                if let Some(w) = ad {
+                    let r = R::new(body.right() + 2.0, slot.y + 5.0, w - 7.0, slot.h - 10.0);
+                    let strong = if cx.hover == Some(Hit::AdSkip) { 0.4 } else { 0.24 };
+                    c.rrect(r.x, r.y, r.w, r.h, r.h / 2.0, theme::accent().alpha(strong));
+                    c.text("Skip ad", r.x, r.y, r.w, r.h, &media_text().color(theme::text()).center());
                 }
             });
-            hits.push((slot, Hit::Media));
+            hits.extend(parts);
         }
         "tray" => {
             if cx.tray_drop.is_some() {
@@ -1489,6 +1536,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         vol: a.taskbar.volume,
         status: a.taskbar.status.clone(),
         media: a.quick.media.clone(),
+        ad: a.quick.skip_offered && config::get().skip_ad,
         launcher_open: a.launcher.open,
         clock,
         squeeze: 0,
@@ -1980,6 +2028,8 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::Search => ("Search".into(), "search"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
         Hit::Media => ("Play or pause".into(), "play"),
+        Hit::MediaGo => ("Show where it plays".into(), ""),
+        Hit::AdSkip => ("Skip YouTube's ad".into(), ""),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
         Hit::Ctl("volume") | Hit::Slide("volume") => (volume_said(a.taskbar.volume), "control"),
@@ -2069,6 +2119,12 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
             super::spawn("hull-media-toggle", || {
                 sys::media::send(sys::media::Cmd::Toggle);
             });
+        }
+        Hit::MediaGo if !right => super::spawn("hull-media-go", sys::media_go::go),
+        Hit::AdSkip if !right => {
+            // Gone at once; it is back in a moment when YouTube still offers it.
+            super::quick::on_skip_offered(false);
+            super::spawn("hull-skip-ad-press", sys::skip_ad::press);
         }
         _ => {}
     }
@@ -2844,6 +2900,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_click_on_what_plays_pauses_on_its_picture_and_goes_there_on_its_name() {
+        let slot = R::new(100.0, 0.0, 200.0, 30.0);
+        let at = |size, vertical, ad, x: f32| media_hits(slot, size, vertical, ad).into_iter().find(|(r, _)| r.contains(x, 15.0)).map(|(_, h)| h);
+        assert_eq!(at(Size::Medium, false, None, 110.0), Some(Hit::Media));
+        assert_eq!(at(Size::Medium, false, None, 135.0), Some(Hit::MediaGo));
+        assert_eq!(at(Size::Medium, false, None, 299.0), Some(Hit::MediaGo));
+        // The large one keeps its two arrows at the end.
+        assert_eq!(at(Size::Large, false, None, 250.0), Some(Hit::Skip(false)));
+        assert_eq!(at(Size::Large, false, None, 280.0), Some(Hit::Skip(true)));
+        assert_eq!(at(Size::Large, false, None, 200.0), Some(Hit::MediaGo));
+        // With no name showing, the whole of it is still play and pause.
+        assert_eq!(at(Size::Small, false, None, 290.0), Some(Hit::Media));
+        // The Skip button has its own place at the end, and the rest moves up.
+        assert_eq!(at(Size::Medium, false, Some(60.0), 270.0), Some(Hit::AdSkip));
+        assert_eq!(at(Size::Medium, false, Some(60.0), 200.0), Some(Hit::MediaGo));
+        assert_eq!(at(Size::Large, false, Some(60.0), 190.0), Some(Hit::Skip(false)));
+        assert_eq!(at(Size::Small, false, Some(60.0), 120.0), Some(Hit::Media));
+        assert_eq!(at(Size::Small, false, Some(60.0), 270.0), Some(Hit::AdSkip));
+        // At a side there is room for one thing: while an ad can be skipped, it is that.
+        assert_eq!(at(Size::Small, true, Some(60.0), 110.0), Some(Hit::AdSkip));
+        assert_eq!(at(Size::Small, true, None, 110.0), Some(Hit::Media));
+    }
+
+    #[test]
     fn every_shape_and_size_has_even_margins() {
         for (_, form) in config::BAR_FORMS {
             for zoom in [0.9, 1.0, 1.2] {
@@ -2924,6 +3004,7 @@ mod tests {
             vol: None,
             status: None,
             media: None,
+            ad: false,
             launcher_open: false,
             clock: String::new(),
             squeeze: 0,

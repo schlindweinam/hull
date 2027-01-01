@@ -254,6 +254,8 @@ pub struct Quick {
     pub hwnd: HWND,
     pub snapshot: Option<Snapshot>,
     pub media: Option<Now>,
+    /// YouTube in a browser offers to skip an ad (see `sys::skip_ad`).
+    pub skip_offered: bool,
     /// The title that shows, and since when.
     title: Option<(String, f64)>,
     /// The thumbnail of what is playing, and the title it belongs to.
@@ -348,6 +350,7 @@ impl Quick {
             title: None,
             art: None,
             art_asked: String::new(),
+            skip_offered: false,
             power: None,
             power_x: Tween::new(1.0),
             pres: Presence::new(),
@@ -710,6 +713,7 @@ pub fn on_media(m: Option<Now>) {
         };
         // How far it has got shows in the panel alone.
         if q.media != m && !matches!(q.drag, Some(Act::Seek)) {
+            q.skip_offered &= m.is_some();
             q.media = m;
             gdi::invalidate(q.hwnd);
         }
@@ -776,6 +780,9 @@ pub fn follow_media(second: u32) {
     if super::shots::active() || !(used(&c, "media") || c.island_shows("media")) {
         return;
     }
+    if c.skip_ad && c.zone_of("media").is_some() && second.is_multiple_of(2) {
+        look_for_skip();
+    }
     match FOLLOWS.load(Ordering::Relaxed) {
         0 => {
             FOLLOWS.store(1, Ordering::Relaxed);
@@ -788,6 +795,36 @@ pub fn follow_media(second: u32) {
         }
         2 if second % 2 == 0 && (c.zone_of("media").is_some() || c.island_shows("media")) => refresh_media(),
         _ => {}
+    }
+}
+
+/// Asks the browser whether YouTube offers to skip an ad: nothing tells of that, so it is asked every other second, only
+/// while something plays. One look at a time: a slow browser is not asked again before it has answered.
+fn look_for_skip() {
+    static LOOKING: AtomicBool = AtomicBool::new(false);
+    let playing = with_app(|a| a.quick.media.as_ref().is_some_and(|m| m.playing)).unwrap_or(false);
+    if !playing || LOOKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn("hull-skip-ad", || {
+        let offered = sys::skip_ad::offered();
+        LOOKING.store(false, Ordering::SeqCst);
+        post_mail(Mail::SkipOffered(offered));
+    });
+}
+
+pub fn on_skip_offered(offered: bool) {
+    let changed = with_app(|a| {
+        let changed = a.quick.skip_offered != offered;
+        a.quick.skip_offered = offered;
+        if changed {
+            gdi::invalidate(a.topbar.hwnd);
+            gdi::invalidate(a.taskbar.hwnd);
+        }
+        changed
+    });
+    if changed == Some(true) {
+        super::island::refit();
     }
 }
 

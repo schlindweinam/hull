@@ -22,7 +22,14 @@ pub fn run(part: &str, args: &[String]) {
             if let Some(n) = now {
                 println!("playing: {}", n.playing);
                 println!("thumbnail: {:?}", sys::media::thumbnail(160).map(|i| (i.w, i.h)));
+                sys::media_go::report();
             }
+        }
+        "skipad" => {
+            // The browser may only start describing its page when first asked.
+            sys::skip_ad::report();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            sys::skip_ad::report();
         }
         "startup" => startup(),
         "desktop" => desktop(),
@@ -46,7 +53,7 @@ pub fn run(part: &str, args: &[String]) {
             apps(&["10".to_string()]);
         }
         _ => {
-            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify startup sign-in taskbars tray desktop update limits pins all");
+            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify media skipad startup sign-in taskbars tray desktop update limits pins all");
         }
     })
 }

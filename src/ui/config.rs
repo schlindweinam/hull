@@ -60,6 +60,9 @@ pub struct Config {
     // [scroll]
     /// Scrolling turns volume and brightness the other way: up is quieter and darker. Lists and pages scroll as ever.
     pub reverse_levels: bool,
+    // [media]
+    /// A Skip button on the bar while YouTube offers one in a browser.
+    pub skip_ad: bool,
     // [calendar]
     /// Calendars of other programs, only read: .ics files or https addresses.
     pub calendars: Vec<String>,
@@ -576,6 +579,7 @@ impl Default for Config {
             weather_at: String::new(),
             fahrenheit: false,
             reverse_levels: false,
+            skip_ad: false,
             calendars: Vec::new(),
             remind: 10,
             limit_emails: false,
@@ -732,6 +736,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.fahrenheit = d.fahrenheit;
             c.calendars = d.calendars;
             c.remind = d.remind;
+            c.skip_ad = d.skip_ad;
         }
         // The accounts stay, as pinned apps do.
         "limits" => c.limit_emails = d.limit_emails,
@@ -935,6 +940,8 @@ impl Config {
         o += &format!("pinned = {}   # apps before all others while nothing is typed: right-click one in the search\npinned_size = {}   # small, medium, large\n", l(&self.search_pinned), q(&self.search_pinned_size));
         o += "\n[weather]\n";
         o += &format!("place = {}   # a town; \"\" = no weather, and nobody is asked\nat = {}   # where that is, found by Hull\nfahrenheit = {}\n", q(&self.weather_place), q(&self.weather_at), b(self.fahrenheit));
+        o += "\n[media]\n";
+        o += &format!("skip_ad = {}   # true: a Skip ad button on the bar while YouTube offers one; Hull reads the YouTube page in your browser for it\n", b(self.skip_ad));
         o += "\n[scroll]\n";
         o += &format!("reverse_levels = {}   # true: scrolling up turns volume and brightness down\n", b(self.reverse_levels));
         o += "\n[calendar]\n";
@@ -1143,6 +1150,7 @@ impl Config {
                 ("weather", "at") => c.weather_at = s,
                 ("weather", "fahrenheit") => c.fahrenheit = flag(),
                 ("scroll", "reverse_levels") => c.reverse_levels = flag(),
+                ("media", "skip_ad") => c.skip_ad = flag(),
                 ("calendar", "calendars") => c.calendars = arr(),
                 ("calendar", "remind") => c.remind = v.parse::<u32>().unwrap_or(10).min(1440),
                 ("limits", "emails") => c.limit_emails = flag(),
@@ -1570,6 +1578,17 @@ mod tests {
         assert_eq!((old.turn(120), old.turn(-7)), (120, -7));
         let c = Config::parse("[scroll]\nreverse_levels = true\n");
         assert_eq!((c.turn(120), c.turn(-7), c.turn(0)), (-120, 7, 0));
+    }
+
+    #[test]
+    fn the_skip_ad_button_is_off_until_switched_on() {
+        assert!(!Config::default().skip_ad, "reading a browser's pages is something to ask for");
+        let c = Config::parse("[media]\nskip_ad = true\n");
+        assert!(c.skip_ad);
+        assert!(Config::parse(&c.to_toml()).skip_ad, "it is written down again");
+        let mut c = c;
+        assert!(reset_page(&mut c, "day"));
+        assert!(!c.skip_ad);
     }
 
     #[test]
