@@ -2018,7 +2018,8 @@ fn on_mail() {
             })
             .unwrap_or(()),
             Mail::Media(m) => super::quick::on_media(m),
-            Mail::SkipOffered(offered) => super::quick::on_skip_offered(offered),
+            Mail::SkipOffered(round, offered) => super::quick::skip_changed(|w| w.saw(round, offered)),
+            Mail::SkipPressed(still) => super::quick::skip_changed(|w| w.pressed(still)),
             Mail::Log(s) => crate::log!("{s}"),
             Mail::Call(f) => f(),
         }

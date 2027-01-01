@@ -66,18 +66,24 @@ pub fn offered() -> bool {
     !windows.is_empty() && media_go::automation().is_some_and(|ua| windows.into_iter().any(|w| skip_button(&ua, w).is_some()))
 }
 
-/// Presses YouTube's button. Where YouTube does not take the press, its window comes up, to press it there.
-pub fn press() {
-    let Some(ua) = media_go::automation() else { return };
+/// Presses YouTube's button, and says whether YouTube still offers it afterwards. Where it does not take the press, its
+/// window comes up, to press it there.
+pub fn press() -> bool {
+    let Some(ua) = media_go::automation() else { return false };
     for w in browsers() {
         let Some(b) = skip_button(&ua, w) else { continue };
         let pressed = unsafe { b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|p| p.Invoke()) }.is_ok();
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        if !pressed || skip_button(&ua, w).is_some() {
+        // YouTube takes a moment to take its button away.
+        let gone = pressed && (0..8).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            skip_button(&ua, w).is_none()
+        });
+        if !gone {
             tasks::activate(w);
         }
-        return;
+        return !gone;
     }
+    false
 }
 
 /// For `hull probe skipad`: what the browsers tell. No titles: the player's class names, and the words of short buttons that
@@ -105,6 +111,52 @@ pub fn report() {
     }
 }
 
+/// What the bar shows of the Skip button. The looks and the presses run on workers and answer late, so an answer has to
+/// say which round it is of.
+#[derive(Default)]
+pub struct Watch {
+    shown: bool,
+    /// Goes up with each press: what was looked at before it is of no use after.
+    round: u32,
+    looking: bool,
+    pressing: bool,
+}
+
+impl Watch {
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+    /// Takes a turn to look: its round, or None while a look or a press is under way (a slow browser is not asked again
+    /// before it has answered).
+    pub fn look(&mut self) -> Option<u32> {
+        let free = !self.looking && !self.pressing;
+        self.looking |= free;
+        free.then_some(self.round)
+    }
+    /// What the look of a round found.
+    pub fn saw(&mut self, round: u32, offered: bool) {
+        self.looking = false;
+        if round == self.round {
+            self.shown = offered;
+        }
+    }
+    /// The user presses the button.
+    pub fn press(&mut self) {
+        self.shown = false;
+        self.pressing = true;
+        self.round = self.round.wrapping_add(1);
+    }
+    /// The press is over; whether YouTube still offers the button.
+    pub fn pressed(&mut self, still: bool) {
+        self.pressing = false;
+        self.shown = still;
+    }
+    /// Nothing plays any more.
+    pub fn clear(&mut self) {
+        self.shown = false;
+    }
+}
+
 /// Whether the probe may print a button's words: only a few of them that say skip, never what could be a video's title.
 fn may_print(name: &str) -> bool {
     name.chars().count() <= 24 && name.to_lowercase().contains("skip")
@@ -123,6 +175,44 @@ mod tests {
         assert!(!is_skip_class("ytp-skip-intro-button"));
         assert!(!is_skip_class("skip-navigation"));
         assert!(!is_skip_class(""));
+    }
+
+    #[test]
+    fn a_look_from_before_the_press_does_not_bring_the_button_back() {
+        let mut w = Watch::default();
+        let first = w.look().unwrap();
+        w.saw(first, true);
+        assert!(w.shown());
+        // A look is on its way when the user presses.
+        let late = w.look().unwrap();
+        w.press();
+        assert!(!w.shown());
+        w.saw(late, true);
+        assert!(!w.shown(), "it saw the page as it was before the press");
+        assert_eq!(w.look(), None, "nothing is asked while the press is under way");
+        w.pressed(false);
+        assert!(!w.shown());
+        // The next ad is offered as the first was.
+        let next = w.look().unwrap();
+        w.saw(next, true);
+        assert!(w.shown());
+    }
+
+    #[test]
+    fn a_press_youtube_does_not_take_brings_the_button_back() {
+        let mut w = Watch::default();
+        w.press();
+        w.pressed(true);
+        assert!(w.shown());
+    }
+
+    #[test]
+    fn one_look_at_a_time() {
+        let mut w = Watch::default();
+        let r = w.look().unwrap();
+        assert_eq!(w.look(), None);
+        w.saw(r, false);
+        assert!(w.look().is_some());
     }
 
     #[test]

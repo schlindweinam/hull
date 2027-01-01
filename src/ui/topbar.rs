@@ -1130,8 +1130,8 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
             Some(m) if !m.title.is_empty() && v => cx.one(),
             Some(m) if !m.title.is_empty() => ad_width(cx).unwrap_or(0.0) + match cx.size("media") {
                 Size::Small => cx.one(),
-                Size::Large => 34.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 12.0 + 52.0,
-                _ => 34.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
+                Size::Large => 36.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 16.0 + 52.0,
+                _ => 36.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
             },
             _ => 0.0,
         },
@@ -1276,13 +1276,16 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             // With one thing to press the whole item lights, as the others do; with more, only the part under the pointer.
             let one = (parts.len() == 1).then(|| parts[0].1);
             button(c, cx, slot, one.is_some() && cx.hover == one, one.is_some() && cx.pressed == one, false, |c| {
+                // Play or pause and the name are two buttons, and look it before the pointer comes; the arrows light under it.
                 for (r, h) in parts.iter().filter(|p| one.is_none() && p.1 != Hit::AdSkip) {
-                    let g = R::new(r.x + 1.0, r.y + 4.0, r.w - 2.0, r.h - 8.0);
+                    let g = R::new(r.x + 2.0, r.y + 4.0, r.w - 4.0, r.h - 8.0);
                     let rad = if cx.on_dock { cx.dock_round().min(g.h / 2.0) } else { (g.h.min(g.w) / 2.0).min(13.0) };
                     if cx.pressed == Some(*h) {
                         c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill_sel().alpha(1.5));
                     } else if cx.hover == Some(*h) {
                         c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill_hover().alpha(1.4));
+                    } else if matches!(h, Hit::Media | Hit::MediaGo) {
+                        c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill());
                     }
                 }
                 let lit = |h: Hit| if one.is_none() && cx.hover == Some(h) { theme::text() } else { theme::text_2() };
@@ -1296,14 +1299,14 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 match size {
                     Size::Small => {}
                     Size::Large => {
-                        c.text(&media_word(m), body.x + 34.0, body.y, body.w - 42.0 - 52.0, body.h, &media_text().color(lit(Hit::MediaGo)));
+                        c.text(&media_word(m), body.x + 36.0, body.y, body.w - 48.0 - 52.0, body.h, &media_text().color(lit(Hit::MediaGo)));
                         for (r, h) in &parts {
                             let Hit::Skip(next) = *h else { continue };
                             let hot = cx.hover == Some(*h);
                             c.icon(if next { icon::NEXT } else { icon::PREV }, r.cx(), r.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 1.8);
                         }
                     }
-                    _ => c.text(&m.title, body.x + 34.0, body.y, body.w - 42.0, body.h, &media_text().color(lit(Hit::MediaGo))),
+                    _ => c.text(&m.title, body.x + 36.0, body.y, body.w - 44.0, body.h, &media_text().color(lit(Hit::MediaGo))),
                 }
                 if let Some(w) = ad {
                     let r = R::new(body.right() + 2.0, slot.y + 5.0, w - 7.0, slot.h - 10.0);
@@ -1548,7 +1551,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         vol: a.taskbar.volume,
         status: a.taskbar.status.clone(),
         media: a.quick.media.clone(),
-        ad: a.quick.skip_offered && config::get().skip_ad,
+        ad: a.quick.skip.shown() && config::get().skip_ad,
         launcher_open: a.launcher.open,
         clock,
         squeeze: 0,
@@ -2133,11 +2136,7 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
             });
         }
         Hit::MediaGo if !right => super::spawn("hull-media-go", sys::media_go::go),
-        Hit::AdSkip if !right => {
-            // Gone at once; it is back in a moment when YouTube still offers it.
-            super::quick::on_skip_offered(false);
-            super::spawn("hull-skip-ad-press", sys::skip_ad::press);
-        }
+        Hit::AdSkip if !right => super::quick::press_skip(),
         _ => {}
     }
 }
