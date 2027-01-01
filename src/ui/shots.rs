@@ -803,7 +803,7 @@ fn centre_steps() -> Vec<Step> {
         look(|_| {})();
         super::extras::shot();
         with_app(|a| {
-            a.quick.media = Some(crate::sys::media::Now { title: "Evening song".into(), artist: "Studio".into(), playing: true, at: Some((74.0, 212.0)) });
+            a.quick.media = Some(crate::sys::media::Now { title: "Evening song".into(), artist: "Studio".into(), playing: true, at: Some((74.0, 212.0)), mini: false });
             a.taskbar.volume = Some(crate::sys::audio::Volume { level: 0.62, muted: false });
             a.taskbar.brightness = Some(70);
         });
@@ -863,7 +863,7 @@ fn extra_steps() -> Vec<Step> {
         look(|_| {})();
         super::extras::shot();
         with_app(|a| {
-            a.quick.media = Some(crate::sys::media::Now { title: "Evening song".into(), artist: "Studio".into(), playing: true, at: Some((74.0, 212.0)) });
+            a.quick.media = Some(crate::sys::media::Now { title: "Evening song".into(), artist: "Studio".into(), playing: true, at: Some((74.0, 212.0)), mini: false });
             a.taskbar.volume = Some(crate::sys::audio::Volume { level: 0.62, muted: false });
             a.taskbar.brightness = Some(70);
         });

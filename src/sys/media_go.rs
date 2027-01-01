@@ -51,25 +51,30 @@ fn look(source: &str, title: &str) -> (Vec<tasks::Task>, Plan) {
 /// Brings up where the media plays.
 pub fn go() {
     let Some((source, title)) = super::media::source() else { return };
-    let (windows, plan) = look(&source, &title);
-    if let Some(i) = plan.shown {
-        return tasks::activate(windows[i].hwnd);
-    }
-    if !title.is_empty() && let Some(ua) = automation() {
-        for &i in &plan.tabs {
-            if select_tab(&ua, windows[i].hwnd, &title) {
-                return tasks::activate(windows[i].hwnd);
-            }
-        }
-    }
-    match plan.tabs.first() {
-        Some(&i) => tasks::activate(windows[i].hwnd),
+    match window(&source, &title) {
+        Some(hwnd) => tasks::activate(hwnd),
         // No window: a Store app that sits by the clock comes up when it is opened again.
         None if source.contains('!') => {
             let _ = super::apps::launch(&super::apps::Target::Packaged(source));
         }
         None => {}
     }
+}
+
+/// The window that plays, with the tab of that title chosen in it; else one of the app's.
+pub(super) fn window(source: &str, title: &str) -> Option<HWND> {
+    let (windows, plan) = look(source, title);
+    if let Some(i) = plan.shown {
+        return Some(windows[i].hwnd);
+    }
+    if !title.is_empty() && let Some(ua) = automation() {
+        for &i in &plan.tabs {
+            if select_tab(&ua, windows[i].hwnd, title) {
+                return Some(windows[i].hwnd);
+            }
+        }
+    }
+    plan.tabs.first().map(|&i| windows[i].hwnd)
 }
 
 /// For `hull probe media`: what was found, without a title.

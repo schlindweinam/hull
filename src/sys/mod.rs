@@ -30,6 +30,7 @@ pub mod monitors;
 pub mod notify;
 pub mod pen;
 pub mod picture;
+pub mod pip;
 pub mod plans;
 pub mod power;
 pub mod rollback;

@@ -299,6 +299,11 @@ which goes to where it plays. Hull brings up the window of the app Windows names
 that title. In the small size, and at a side of the screen, there is no name, so the whole item plays and pauses. A window on
 another virtual desktop is not found, nor is a program that hides in the tray (a Store app is opened again, which brings it up).
 
+**Small video** (Firefox, and browsers built on it such as Zen): the item has a third button, which starts the browser's
+picture-in-picture for the tab that plays. Drag the video where you want it; press the button again to close it. Hull goes
+to the tab, presses the button in the address bar (or types Ctrl+Shift+]) and gives you back the window you were in, so
+the browser comes to the front for a moment. A page with no video has nothing to start, and the browser stays in front.
+
 **Skip ad** (experimental, off until you switch it on in Settings > Your day). While YouTube offers to skip an ad, the item has
 a button that presses YouTube's own; nothing is blocked or skipped before YouTube allows it. Nothing tells Hull when that is, so
 while something plays it reads the YouTube page every other second, as a screen reader would. That can make the browser a little

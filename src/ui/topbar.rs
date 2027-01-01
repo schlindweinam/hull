@@ -132,6 +132,8 @@ pub enum Hit {
     Skip(bool),
     /// The name of what is playing: to where it plays.
     MediaGo,
+    /// Starts a small video that stays on top, of the tab that plays (see `sys::pip`).
+    MediaMini,
     /// YouTube's Skip button, while it offers one (see `sys::skip_ad`).
     AdSkip,
     /// The slider of a large volume or brightness item.
@@ -169,7 +171,7 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
         Hit::Shelf => "shelf",
         Hit::App => "app",
         Hit::Ctl(id) | Hit::Slide(id) | Hit::Extra(id) => id,
-        Hit::Skip(_) | Hit::MediaGo | Hit::AdSkip => "media",
+        Hit::Skip(_) | Hit::MediaGo | Hit::MediaMini | Hit::AdSkip => "media",
         Hit::Live(_) => "island",
         Hit::Tray(_) => return None,
     })
@@ -814,7 +816,7 @@ fn bat_text() -> Text {
 }
 
 /// Where a press on the item of what plays lands, the first that fits. `ad` is the width of the Skip button, while there is one.
-fn media_hits(slot: R, size: Size, vertical: bool, ad: Option<f32>) -> Vec<(R, Hit)> {
+fn media_hits(slot: R, size: Size, vertical: bool, mini: bool, ad: Option<f32>) -> Vec<(R, Hit)> {
     if vertical {
         return vec![(slot, if ad.is_some() { Hit::AdSkip } else { Hit::Media })];
     }
@@ -832,12 +834,17 @@ fn media_hits(slot: R, size: Size, vertical: bool, ad: Option<f32>) -> Vec<(R, H
     }
     // The picture of play or pause, then the name, which ends where the arrows begin: each part lights on its own.
     let arrows = if size == Size::Large { 56.0 } else { 0.0 };
+    let small = if mini { MEDIA_MINI } else { 0.0 };
+    if mini {
+        hits.push((R::new(body.right() - arrows - small, body.y, small, body.h), Hit::MediaMini));
+    }
     hits.push((R::new(body.x, body.y, MEDIA_PLAY, body.h), Hit::Media));
-    hits.push((R::new(body.x + MEDIA_PLAY, body.y, body.w - MEDIA_PLAY - arrows, body.h), Hit::MediaGo));
+    hits.push((R::new(body.x + MEDIA_PLAY, body.y, body.w - MEDIA_PLAY - arrows - small, body.h), Hit::MediaGo));
     hits
 }
 
 const MEDIA_PLAY: f32 = 28.0;
+const MEDIA_MINI: f32 = 28.0;
 
 /// How much room the Skip button takes on the item of what plays, while YouTube offers one.
 fn ad_width(cx: &Ctx) -> Option<f32> {
@@ -1128,7 +1135,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "search" => worded("search"),
         "media" => match &cx.media {
             Some(m) if !m.title.is_empty() && v => cx.one(),
-            Some(m) if !m.title.is_empty() => ad_width(cx).unwrap_or(0.0) + match cx.size("media") {
+            Some(m) if !m.title.is_empty() => ad_width(cx).unwrap_or(0.0) + if m.mini && cx.size("media") != Size::Small { MEDIA_MINI } else { 0.0 } + match cx.size("media") {
                 Size::Small => cx.one(),
                 Size::Large => 36.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 16.0 + 52.0,
                 _ => 36.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
@@ -1272,7 +1279,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let Some(m) = &cx.media else { return };
             let size = if v { Size::Small } else { cx.size("media") };
             let ad = ad_width(cx);
-            let parts = media_hits(slot, size, v, ad);
+            let parts = media_hits(slot, size, v, m.mini, ad);
             // With one thing to press the whole item lights, as the others do; with more, only the part under the pointer.
             let one = (parts.len() == 1).then(|| parts[0].1);
             button(c, cx, slot, one.is_some() && cx.hover == one, one.is_some() && cx.pressed == one, false, |c| {
@@ -1284,7 +1291,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                         c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill_sel().alpha(1.5));
                     } else if cx.hover == Some(*h) {
                         c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill_hover().alpha(1.4));
-                    } else if matches!(h, Hit::Media | Hit::MediaGo) {
+                    } else if matches!(h, Hit::Media | Hit::MediaGo | Hit::MediaMini) {
                         c.rrect(g.x, g.y, g.w, g.h, rad, theme::fill());
                     }
                 }
@@ -1296,17 +1303,22 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 let body = R::new(slot.x, slot.y, slot.w - ad.unwrap_or(0.0), slot.h);
                 let ix = if size == Size::Small { body.cx() } else { body.x + 15.0 };
                 c.icon(if m.playing { icon::PAUSE } else { icon::PLAY }, ix, body.cy(), 13.0, lit(Hit::Media), 1.8);
+                let small = parts.iter().find(|p| p.1 == Hit::MediaMini);
+                let mini = small.map_or(0.0, |(r, _)| r.w);
+                if let Some((r, h)) = small {
+                    c.icon(icon::PIP, r.cx(), r.cy(), 15.0, lit(*h), 1.4);
+                }
                 match size {
                     Size::Small => {}
                     Size::Large => {
-                        c.text(&media_word(m), body.x + 36.0, body.y, body.w - 48.0 - 52.0, body.h, &media_text().color(lit(Hit::MediaGo)));
+                        c.text(&media_word(m), body.x + 36.0, body.y, body.w - 48.0 - 52.0 - mini, body.h, &media_text().color(lit(Hit::MediaGo)));
                         for (r, h) in &parts {
                             let Hit::Skip(next) = *h else { continue };
                             let hot = cx.hover == Some(*h);
                             c.icon(if next { icon::NEXT } else { icon::PREV }, r.cx(), r.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 1.8);
                         }
                     }
-                    _ => c.text(&m.title, body.x + 36.0, body.y, body.w - 44.0, body.h, &media_text().color(lit(Hit::MediaGo))),
+                    _ => c.text(&m.title, body.x + 36.0, body.y, body.w - 44.0 - mini, body.h, &media_text().color(lit(Hit::MediaGo))),
                 }
                 if let Some(w) = ad {
                     let r = R::new(body.right() + 2.0, slot.y + 5.0, w - 7.0, slot.h - 10.0);
@@ -2044,6 +2056,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::Shelf => ("Shelf".into(), "shelf"),
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::MediaGo => ("Show where it plays".into(), ""),
+        Hit::MediaMini => ("Small video on top".into(), ""),
         Hit::AdSkip => ("Skip YouTube's ad".into(), ""),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
@@ -2136,6 +2149,7 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
             });
         }
         Hit::MediaGo if !right => super::spawn("hull-media-go", sys::media_go::go),
+        Hit::MediaMini if !right => super::spawn("hull-media-mini", sys::pip::start),
         Hit::AdSkip if !right => super::quick::press_skip(),
         _ => {}
     }
@@ -2913,7 +2927,7 @@ mod tests {
     #[test]
     fn a_click_on_what_plays_pauses_on_its_picture_and_goes_there_on_its_name() {
         let slot = R::new(100.0, 0.0, 200.0, 30.0);
-        let at = |size, vertical, ad, x: f32| media_hits(slot, size, vertical, ad).into_iter().find(|(r, _)| r.contains(x, 15.0)).map(|(_, h)| h);
+        let at = |size, vertical, ad, x: f32| media_hits(slot, size, vertical, false, ad).into_iter().find(|(r, _)| r.contains(x, 15.0)).map(|(_, h)| h);
         assert_eq!(at(Size::Medium, false, None, 110.0), Some(Hit::Media));
         assert_eq!(at(Size::Medium, false, None, 135.0), Some(Hit::MediaGo));
         assert_eq!(at(Size::Medium, false, None, 299.0), Some(Hit::MediaGo));
@@ -2938,15 +2952,31 @@ mod tests {
     fn each_part_of_what_plays_lights_on_its_own() {
         let slot = R::new(100.0, 0.0, 200.0, 30.0);
         for size in [Size::Small, Size::Medium, Size::Large] {
-            for ad in [None, Some(60.0)] {
-                let parts = media_hits(slot, size, false, ad);
+            for (mini, ad) in [(false, None), (false, Some(60.0)), (true, None), (true, Some(60.0))] {
+                let parts = media_hits(slot, size, false, mini, ad);
                 for (i, (a, x)) in parts.iter().enumerate() {
                     for (b, y) in &parts[i + 1..] {
-                        assert!(a.right() <= b.x || b.right() <= a.x, "{size:?} {ad:?}: {x:?} lies under {y:?}");
+                        assert!(a.right() <= b.x || b.right() <= a.x, "{size:?} {mini} {ad:?}: {x:?} lies under {y:?}");
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_small_video_button_sits_after_the_name() {
+        let slot = R::new(100.0, 0.0, 200.0, 30.0);
+        let at = |size, ad, x: f32| media_hits(slot, size, false, true, ad).into_iter().find(|(r, _)| r.contains(x, 15.0)).map(|(_, h)| h);
+        assert_eq!(at(Size::Medium, None, 110.0), Some(Hit::Media));
+        assert_eq!(at(Size::Medium, None, 260.0), Some(Hit::MediaGo));
+        assert_eq!(at(Size::Medium, None, 290.0), Some(Hit::MediaMini));
+        // Before the large one's arrows, and before the Skip button.
+        assert_eq!(at(Size::Large, None, 230.0), Some(Hit::MediaMini));
+        assert_eq!(at(Size::Large, None, 250.0), Some(Hit::Skip(false)));
+        assert_eq!(at(Size::Medium, Some(60.0), 230.0), Some(Hit::MediaMini));
+        assert_eq!(at(Size::Medium, Some(60.0), 270.0), Some(Hit::AdSkip));
+        // The small size has room for play and pause alone.
+        assert_eq!(at(Size::Small, None, 290.0), Some(Hit::Media));
     }
 
     #[test]

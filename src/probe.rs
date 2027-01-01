@@ -25,6 +25,7 @@ pub fn run(part: &str, args: &[String]) {
                 println!("playing: {}", n.playing);
                 println!("thumbnail: {:?}", sys::media::thumbnail(160).map(|i| (i.w, i.h)));
                 sys::media_go::report();
+                sys::pip::report();
             }
         }
         "skipad" => {

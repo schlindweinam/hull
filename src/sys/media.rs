@@ -15,12 +15,14 @@ pub struct Now {
     pub playing: bool,
     /// How far it is and how long it is, in seconds (None: it does not say, or it has no end, as a live stream).
     pub at: Option<(f64, f64)>,
+    /// Whether a small video that stays on top can be started for it (see `sys::pip`).
+    pub mini: bool,
 }
 
 impl Now {
     /// Whether it is the same in every way but how far it has got.
     pub fn same(&self, o: &Now) -> bool {
-        (&self.title, &self.artist, self.playing) == (&o.title, &o.artist, o.playing)
+        (&self.title, &self.artist, self.playing, self.mini) == (&o.title, &o.artist, o.playing, o.mini)
     }
 }
 
@@ -121,7 +123,8 @@ pub fn now() -> Option<Now> {
     }
     let artist = props.Artist().map(|t| t.to_string_lossy()).unwrap_or_default();
     let playing = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|p| p == Status::Playing).unwrap_or(false);
-    Some(Now { title, artist, playing, at: position(&s, playing) })
+    let mini = s.SourceAppUserModelId().is_ok_and(|id| super::pip::can(&id.to_string_lossy()));
+    Some(Now { title, artist, playing, at: position(&s, playing), mini })
 }
 
 /// Which program plays (its Windows app ID) and the title it names, to go to it.

@@ -1,0 +1,144 @@
+//! A small video that stays on top: Firefox and the browsers built on it (Zen) have their own picture-in-picture, which
+//! Hull starts for the tab that plays. Call from an MTA worker: it waits on the browser.
+//!
+//! Zen's own button in the address bar is pressed, as a screen reader would; where that does nothing, its shortcut
+//! (Ctrl+Shift+]) is typed into it. Either one a second time closes the video again.
+
+use std::time::Duration;
+
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_InvokePatternId};
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_OEM_6, VK_SHIFT, VkKeyScanW};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible};
+use windows::core::{BOOL, BSTR, w};
+
+use super::{media_go, tasks};
+
+/// The address bar's button, as Firefox names it.
+const BUTTON: &str = "picture-in-picture-button";
+
+/// The windows of Firefox and what is built on it.
+fn browsers() -> impl Iterator<Item = HWND> {
+    let next = |after: Option<HWND>| unsafe { FindWindowExW(None, after, w!("MozillaWindowClass"), None) }.ok();
+    std::iter::successors(next(None), move |h| next(Some(*h))).filter(|h| unsafe { IsWindowVisible(*h).as_bool() })
+}
+
+/// Whether one can be started for what this app plays.
+pub fn can(source: &str) -> bool {
+    browsers().any(|h| media_go::is_source(tasks::app_id(h).as_deref(), tasks::program_of(h).map(|p| p.1).as_deref(), source))
+}
+
+/// The windows on the screen of the program that owns `hwnd`: the small video is one of them.
+fn windows_of(hwnd: HWND) -> Vec<isize> {
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let (pid, found) = unsafe { &mut *(lparam.0 as *mut (u32, Vec<isize>)) };
+        let mut of = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut of));
+            if of == *pid && IsWindowVisible(hwnd).as_bool() {
+                found.push(hwnd.0 as isize);
+            }
+        }
+        true.into()
+    }
+    let mut seen = (0u32, Vec::new());
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut seen.0));
+        let _ = EnumWindows(Some(cb), LPARAM(&mut seen as *mut _ as isize));
+    }
+    seen.1.sort_unstable();
+    seen.1
+}
+
+/// Waits a moment for a small video to come, or to go.
+fn changed(hwnd: HWND, had: &[isize]) -> bool {
+    (0..15).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        windows_of(hwnd) != had
+    })
+}
+
+fn button(ua: &IUIAutomation, hwnd: HWND) -> Option<IUIAutomationElement> {
+    unsafe {
+        let of_id = ua.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from(BUTTON))).ok()?;
+        ua.ElementFromHandle(hwnd).ok()?.FindFirst(TreeScope_Descendants, &of_id).ok()
+    }
+}
+
+fn press_button(hwnd: HWND) -> bool {
+    media_go::automation().and_then(|ua| button(&ua, hwnd)).is_some_and(|b| unsafe {
+        b.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|p| p.Invoke()).is_ok()
+    })
+}
+
+/// Types Ctrl+Shift+] into whatever has the keyboard.
+fn shortcut() {
+    let bracket = VIRTUAL_KEY(bracket_key(unsafe { VkKeyScanW(']' as u16) }));
+    let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() } },
+    };
+    let down = [VK_CONTROL, VK_SHIFT, bracket].map(|k| key(k, KEYBD_EVENT_FLAGS(0)));
+    let up = [bracket, VK_SHIFT, VK_CONTROL].map(|k| key(k, KEYEVENTF_KEYUP));
+    unsafe {
+        SendInput(&[down, up].concat(), std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Starts the small video of the tab that plays, and gives back the window that was in front.
+pub fn start() {
+    let Some((source, title)) = super::media::source() else { return };
+    if !can(&source) {
+        return;
+    }
+    let before = unsafe { GetForegroundWindow() };
+    let Some(hwnd) = media_go::window(&source, &title) else { return };
+    tasks::activate(hwnd);
+    // The tab that was chosen is on the screen a moment later.
+    std::thread::sleep(Duration::from_millis(300));
+    let had = windows_of(hwnd);
+    let mut done = press_button(hwnd) && changed(hwnd, &had);
+    // Keys go nowhere but to the browser.
+    if !done && unsafe { GetForegroundWindow() } == hwnd {
+        shortcut();
+        done = changed(hwnd, &had);
+    }
+    // Where nothing came of it, the browser stays in front: it is where to try by hand.
+    if done && before != hwnd && tasks::list().iter().any(|t| t.hwnd == before) {
+        std::thread::sleep(Duration::from_millis(200));
+        tasks::activate(before);
+    }
+}
+
+/// For `hull probe media`: what was found, without a title.
+pub fn report() {
+    let Some((source, _)) = super::media::source() else { return };
+    println!("a small video can be started: {}", can(&source));
+    let Some(ua) = media_go::automation() else { return };
+    for (i, h) in browsers().enumerate() {
+        println!("  browser window {i}: picture-in-picture button in the address bar: {}", button(&ua, h).is_some());
+    }
+}
+
+/// The virtual key of `]` for Ctrl+Shift+], from what `VkKeyScanW` answers for the keyboard's layout.
+fn bracket_key(scan: i16) -> u16 {
+    // The high byte says what is held to type it: with anything held, the key is the one US keyboards have it on.
+    if scan >> 8 == 0 { scan as u16 } else { VK_OEM_6.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shortcut_s_key_follows_the_keyboard() {
+        // US: a key of its own.
+        assert_eq!(bracket_key(0x00DD), 0xDD);
+        // Another layout has it on another key, typed without Shift or AltGr.
+        assert_eq!(bracket_key(0x00BA), 0xBA);
+        // Typed with AltGr, or not on the keyboard at all: Firefox takes the US key there.
+        assert_eq!(bracket_key(0x0639), 0xDD);
+        assert_eq!(bracket_key(-1), 0xDD);
+    }
+}

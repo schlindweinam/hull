@@ -778,6 +778,8 @@ pub mod icon {
     pub const SLIDERS: &str = "M4 7h9M17 7h3M4 17h3M11 17h9 M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0";
     pub const SEARCH: &str = "M4.5 11a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0 M20 20l-4.2-4.2";
     pub const PLAY: &str = "F:M8 5.2c0-.9 1-1.5 1.8-1l10 6.8c.7.5.7 1.5 0 2l-10 6.8c-.8.5-1.8-.1-1.8-1z";
+    /// A screen with a small one in its corner: a video that stays on top.
+    pub const PIP: &str = "M2.5 4.5h19v15h-19z F:M11.5 11.5h7v5h-7z";
     pub const PAUSE: &str = "F:M7.5 4.5h1.4a1.3 1.3 0 0 1 1.3 1.3v12.4a1.3 1.3 0 0 1-1.3 1.3h-1.4a1.3 1.3 0 0 1-1.3-1.3v-12.4a1.3 1.3 0 0 1 1.3-1.3zM15.1 4.5h1.4a1.3 1.3 0 0 1 1.3 1.3v12.4a1.3 1.3 0 0 1-1.3 1.3h-1.4a1.3 1.3 0 0 1-1.3-1.3v-12.4a1.3 1.3 0 0 1 1.3-1.3z";
     pub const NEXT: &str = "F:M5 5v14l10-7z M16 5h3v14h-3z";
     pub const PREV: &str = "F:M19 5v14L9 12z M5 5h3v14H5z";
