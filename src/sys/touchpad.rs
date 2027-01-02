@@ -28,6 +28,7 @@ struct Pad {
     width: f32,
     /// One step of Y in steps of X (a pad may count them differently).
     tall: f32,
+    frame: Frame,
 }
 
 #[derive(Default)]
@@ -35,6 +36,42 @@ pub struct Touchpad {
     pads: HashMap<isize, Option<Pad>>,
     g: Gesture,
     buf: Vec<u64>,
+}
+
+/// All the fingers at one moment. A pad with room for fewer of them in a report than are down sends several (its "hybrid"
+/// way): the first says how many there are, the ones after it say none.
+#[derive(Default, Debug)]
+struct Frame {
+    /// Fingers the first report announced, and places for them the reports brought so far.
+    due: usize,
+    seen: usize,
+    touching: Vec<(f32, f32)>,
+    button: bool,
+}
+
+impl Frame {
+    /// One report: how many fingers it says there are, what is in each of its places (None: nothing touches) and the pad's
+    /// button. Returns where the fingers are and the button, once every one announced has its report.
+    fn add(&mut self, said: usize, places: &[Option<(f32, f32)>], button: bool) -> Option<(Vec<(f32, f32)>, bool)> {
+        // A number starts a frame, whatever became of the one before.
+        if said > 0 || self.due == 0 {
+            *self = Frame { due: said, ..Frame::default() };
+        }
+        self.touching.extend(places.iter().flatten());
+        self.seen += places.len();
+        self.button |= button;
+        if self.seen < self.due {
+            return None;
+        }
+        self.due = 0;
+        Some((std::mem::take(&mut self.touching), self.button))
+    }
+}
+
+/// Whether Hull can follow the fingers of a pad with this many places for them in a report: three are enough for any swipe,
+/// and with fewer the pad has to say how many fingers there are (`counted`), so that reports can be put together.
+fn follows(places: usize, counted: bool) -> bool {
+    places >= 3 || places > 0 && counted
 }
 
 /// Which way a swipe went.
@@ -264,32 +301,40 @@ impl Touchpad {
             let hid = &ri.data.hid;
             (ri.header.hDevice, hid.bRawData.as_ptr(), hid.dwSizeHid as usize, hid.dwCount as usize)
         };
-        let pad = self.pads.entry(dev.0 as isize).or_insert_with(|| describe(dev)).as_ref()?;
+        let pad = self.pads.entry(dev.0 as isize).or_insert_with(|| describe(dev)).as_mut()?;
         let prep = PHIDP_PREPARSED_DATA(pad.prep.as_ptr() as isize);
         let mut out = Vec::new();
         let ms = crate::util::uptime() * 1000.0;
         for i in 0..count {
             // The report, copied: one HID call takes it as writable.
             let mut rep = unsafe { std::slice::from_raw_parts(data.add(i * size), size) }.to_vec();
-            let mut pos = Vec::new();
+            let mut places = Vec::new();
             for &f in &pad.fingers {
                 let (mut x, mut y) = (0u32, 0u32);
                 unsafe {
                     // Usage 0x42 on the digitizer page: the finger touches.
                     let (mut us, mut n) = ([0u16; 8], 8u32);
                     if HidP_GetUsages(HidP_Input, 0x0D, Some(f), us.as_mut_ptr(), &mut n, prep, &mut rep) != HIDP_STATUS_SUCCESS || !us[..n as usize].contains(&0x42) {
+                        places.push(None);
                         continue;
                     }
                     let _ = HidP_GetUsageValue(HidP_Input, 0x01, Some(f), 0x30, &mut x, prep, &rep);
                     let _ = HidP_GetUsageValue(HidP_Input, 0x01, Some(f), 0x31, &mut y, prep, &rep);
                 }
-                pos.push((x as f32 / pad.width, y as f32 * pad.tall / pad.width));
+                places.push(Some((x as f32 / pad.width, y as f32 * pad.tall / pad.width)));
             }
             let button = unsafe {
                 let (mut us, mut n) = ([0u16; 8], 8u32);
                 HidP_GetUsages(HidP_Input, 0x09, None, us.as_mut_ptr(), &mut n, prep, &mut rep) == HIDP_STATUS_SUCCESS && n > 0
             };
-            out.extend(self.g.feed(pos.len(), &pos, button, ms as u64));
+            // How many fingers there are (the digitizer's "contact count").
+            let mut said = 0u32;
+            unsafe {
+                let _ = HidP_GetUsageValue(HidP_Input, 0x0D, None, 0x54, &mut said, prep, &rep);
+            }
+            if let Some((pos, button)) = pad.frame.add(said as usize, &places, button) {
+                out.extend(self.g.feed(pos.len(), &pos, button, ms as u64));
+            }
         }
         Some(out)
     }
@@ -342,12 +387,13 @@ fn describe(dev: HANDLE) -> Option<Pad> {
         if HidP_GetValueCaps(HidP_Input, vals.as_mut_ptr(), &mut k, p) != HIDP_STATUS_SUCCESS {
             return None;
         }
-        let (mut fingers, mut width) = (Vec::new(), 1.0f32);
+        let (mut fingers, mut width, mut counted) = (Vec::new(), 1.0f32, false);
         // Millimetres (or whatever it measures in) a step, along and down.
         let (mut along, mut down) = (0.0f32, 0.0f32);
         let pitch = |v: &HIDP_VALUE_CAPS| (v.PhysicalMax - v.PhysicalMin) as f32 / (v.LogicalMax - v.LogicalMin).max(1) as f32;
         for v in &vals[..k as usize] {
             let u = if v.IsRange != 0 { v.Anonymous.Range.UsageMin } else { v.Anonymous.NotRange.Usage };
+            counted |= v.UsagePage == 0x0D && u == 0x54;
             if v.UsagePage == 0x01 && u == 0x30 && v.LinkCollection != 0 {
                 fingers.push(v.LinkCollection);
                 width = width.max(v.LogicalMax as f32);
@@ -357,11 +403,9 @@ fn describe(dev: HANDLE) -> Option<Pad> {
                 down = pitch(v);
             }
         }
-        // A pad that reports each finger on its own (its buffer holds fewer than a frame's fingers) would need frames put
-        // together; precision trackpads send five at once.
-        crate::log!("trackpad: reads {} fingers at once", fingers.len());
+        crate::log!("trackpad: {} fingers a report{}", fingers.len(), if counted { ", and says how many there are" } else { "" });
         let tall = if along > 0.0 && down > 0.0 { (down / along).clamp(0.25, 4.0) } else { 1.0 };
-        (fingers.len() >= 3).then_some(Pad { prep, fingers, width, tall })
+        follows(fingers.len(), counted).then(|| Pad { prep, fingers, width, tall, frame: Frame::default() })
     }
 }
 
@@ -566,6 +610,59 @@ mod tests {
         assert_eq!(g.feed(2, &at(2, 0.16), false, 120), [Heard::Lifted]);
         assert_eq!(g.feed(1, &at(1, 0.30), false, 130), []);
         assert_eq!(g.feed(0, &[], false, 140), [], "lifted once");
+    }
+
+    #[test]
+    fn a_report_with_room_for_every_finger_is_a_frame() {
+        let mut f = Frame::default();
+        let p = |x: f32| Some((x, 0.5));
+        assert_eq!(f.add(3, &[p(0.1), p(0.2), p(0.3), None, None], false), Some((vec![(0.1, 0.5), (0.2, 0.5), (0.3, 0.5)], false)));
+        assert_eq!(f.add(0, &[None, None, None, None, None], false), Some((vec![], false)));
+    }
+
+    #[test]
+    fn fingers_that_come_one_a_report_are_put_together() {
+        let mut f = Frame::default();
+        let p = |x: f32| Some((x, 0.5));
+        // The first report says how many, the ones after it say none.
+        assert_eq!(f.add(3, &[p(0.1)], false), None);
+        assert_eq!(f.add(0, &[p(0.2)], false), None);
+        assert_eq!(f.add(0, &[p(0.3)], false), Some((vec![(0.1, 0.5), (0.2, 0.5), (0.3, 0.5)], false)));
+        // As they lift, each is named once more, not touching.
+        assert_eq!(f.add(3, &[None], false), None);
+        assert_eq!(f.add(0, &[None], false), None);
+        assert_eq!(f.add(0, &[None], false), Some((vec![], false)));
+        // One that got lost does not spoil the next frame.
+        assert_eq!(f.add(3, &[p(0.1)], false), None);
+        assert_eq!(f.add(3, &[p(0.4)], true), None);
+        assert_eq!(f.add(0, &[p(0.5)], false), None);
+        assert_eq!(f.add(0, &[p(0.6)], false), Some((vec![(0.4, 0.5), (0.5, 0.5), (0.6, 0.5)], true)));
+    }
+
+    #[test]
+    fn a_swipe_on_a_pad_of_one_finger_a_report_is_heard() {
+        let (mut f, mut g, mut out) = (Frame::default(), Gesture::default(), Vec::new());
+        for i in 0..=10 {
+            for finger in 0..3 {
+                let place = Some((0.2 + finger as f32 * 0.15 + i as f32 * 0.015, 0.5));
+                if let Some((pos, button)) = f.add(if finger == 0 { 3 } else { 0 }, &[place], false) {
+                    out.extend(g.feed(pos.len(), &pos, button, i * 10));
+                }
+            }
+        }
+        out.extend(g.feed(0, &[], false, 110));
+        assert_eq!(out, [Heard::Landed, Heard::Swipe(3, Dir::Right), Heard::Step(1), Heard::Lifted]);
+    }
+
+    #[test]
+    fn a_pad_is_followed_when_its_fingers_can_be_told_apart() {
+        assert!(follows(5, false));
+        assert!(follows(3, false));
+        // One or two a report will do where the pad says how many there are.
+        assert!(follows(1, true));
+        assert!(follows(2, true));
+        assert!(!follows(1, false));
+        assert!(!follows(0, true));
     }
 
     #[test]

@@ -457,8 +457,8 @@ the panel. Swipes do what they do in Windows, with Hull's own Task View and swit
 
 Settings > Shortcuts changes each of them. Windows' own actions for those fingers are set aside while Hull runs and put back
 when it stops (Explorer is told to read the settings again each time). With Nothing for all four ways of as many fingers,
-those swipes are Windows' again. Hull needs a precision trackpad that reports at least three fingers at once; with another
-one, Windows keeps its gestures.
+those swipes are Windows' again. Hull needs a precision trackpad: one that reports its fingers together, or one after
+another. With another one, Windows keeps its gestures.
 
 ## The hull command
 
